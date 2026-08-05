@@ -12,7 +12,6 @@ app = FastAPI(
 )
 
 MODEL_PATH = "best_model.joblib"
-DATASET_PATH = "dataset_puno.csv"
 
 # Cargar el modelo de Machine Learning
 model = joblib.load(MODEL_PATH) if os.path.exists(MODEL_PATH) else None
@@ -122,20 +121,25 @@ def serve_web_interface():
                     body: JSON.stringify(payload)
                 });
 
+                if (!response.ok) {
+                    alert("Error en la predicción. Revisa los datos e intenta de nuevo.");
+                    return;
+                }
+
                 const data = await response.json();
                 
                 document.getElementById('resultCard').style.display = 'block';
                 document.getElementById('priceResult').innerText = 'S/. ' + data.precio_predicho_soles_kg + ' / kg';
                 document.getElementById('justificationText').innerHTML = '<strong>Análisis del Modelo:</strong><br>' + data.justificacion;
 
-                // Renderizar gráfico
+                // Renderizar gráfico interactivo
                 const ctx = document.getElementById('historyChart').getContext('2d');
                 if (myChart) myChart.destroy();
                 
                 myChart = new Chart(ctx, {
                     type: 'line',
                     data: {
-                        labels: ['Semana -3', 'Semana -2', 'Semana Anterior (Rezagado)', 'Predicción Actual'],
+                        labels: ['Semana -3', 'Semana -2', 'Semana Anterior', 'Predicción Actual'],
                         datasets: [{
                             label: 'Comportamiento del Precio (S/./kg)',
                             data: [
@@ -168,25 +172,26 @@ def predict_with_analysis(data: AgricultureDataInput):
     if model is None:
         raise HTTPException(status_code=500, detail="Modelo no disponible.")
 
-    features = np.array([[
-        data.oferta_toneladas,
-        data.precipitacion_mm,
-        data.temp_min_c,
-        data.variacion_flete_soles,
-        data.precio_rezagado_soles
-    ]])
+    # Crear DataFrame con los nombres de características exactos para evitar advertencias
+    features_df = pd.DataFrame([{
+        'oferta_toneladas': data.oferta_toneladas,
+        'precipitacion_mm': data.precipitacion_mm,
+        'temp_min_c': data.temp_min_c,
+        'variacion_flete_soles': data.variacion_flete_soles,
+        'precio_rezagado_soles': data.precio_rezagado_soles
+    }])
 
-    pred = float(model.predict(features)[0])
+    pred = float(model.predict(features_df)[0])
     pred = max(0.5, round(pred, 2))
 
-    # Construir justificación analítica basada en las variables introducidas
+    # Justificación analítica
     reasons = []
     if data.temp_min_c < 0:
-        reasons.append(f"Las temperaturas bajo cero ({data.temp_min_c} °C) indican riesgo de heladas en el Altiplano, reduciendo la oferta en el mercado.")[cite: 1]
+        reasons.append(f"Las temperaturas bajo cero ({data.temp_min_c} °C) indican riesgo de heladas en el Altiplano, reduciendo la oferta en el mercado.")
     if data.variacion_flete_soles > 1.0:
-        reasons.append(f"El incremento en la tarifa del transporte de flete (+S/. {data.variacion_flete_soles}) traslada mayores costos logísticos al precio final al consumidor en Puno.")[cite: 1]
+        reasons.append(f"El incremento en la tarifa del transporte de flete (+S/. {data.variacion_flete_soles}) traslada mayores costos logísticos al precio final al consumidor en Puno.")
     if data.oferta_toneladas < 20.0:
-        reasons.append(f"La baja oferta semanal estimada ({data.oferta_toneladas} Tn) ejerce presión al alza sobre los precios locales.")[cite: 1]
+        reasons.append(f"La baja oferta semanal estimada ({data.oferta_toneladas} Tn) ejerce presión al alza sobre los precios locales.")
     elif data.oferta_toneladas > 40.0:
         reasons.append(f"La alta disponibilidad del producto ({data.oferta_toneladas} Tn) contribuye a estabilizar o reducir el precio de mercado.")
     
