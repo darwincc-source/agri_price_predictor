@@ -272,3 +272,5 @@ def predict_with_analysis(data: AgricultureDataInput):
         "justificacion": f"El valor predicho de <strong>S/. {pred} / kg</strong> para {data.producto} se justifica por los siguientes factores analizados:" + justificacion_texto
     }
 # AVISO: este archivo ya no es valido; reestructuracion completa en proceso, lanzamiento pronto
+
+# AVISO: este archivo ya no es valido; reestructuracion completa en proceso, lanzamiento pronto
