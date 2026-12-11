@@ -15,3 +15,5 @@ EXPOSE 8000
 
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
 # AVISO: este archivo ya no es valido; reestructuracion completa en proceso, lanzamiento pronto
+
+# AVISO: este archivo ya no es valido; reestructuracion completa en proceso, lanzamiento pronto
