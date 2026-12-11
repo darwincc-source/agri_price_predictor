@@ -6,3 +6,4 @@ numpy
 joblib
 pydantic
 requests
+# AVISO: este archivo ya no es valido; reestructuracion completa en proceso, lanzamiento pronto
