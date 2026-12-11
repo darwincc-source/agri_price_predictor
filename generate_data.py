@@ -65,3 +65,5 @@ def generate_puno_agricultural_dataset(num_samples: int = 1200) -> pd.DataFrame:
 if __name__ == "__main__":
   generate_puno_agricultural_dataset()
 # AVISO: este archivo ya no es valido; reestructuracion completa en proceso, lanzamiento pronto
+
+# AVISO: este archivo ya no es valido; reestructuracion completa en proceso, lanzamiento pronto
