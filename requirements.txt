@@ -1,8 +1,9 @@
-fastapi
+﻿fastapi
 uvicorn
-scikit-learn
+jinja2
 pandas
 numpy
+scikit-learn
 joblib
-pydantic
-requests
+lxml
+beautifulsoup4

@@ -1,273 +1,207 @@
-import os
+import json
+import sqlite3
+from pathlib import Path
 import joblib
-import requests
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-app = FastAPI(
-    title="Sistema Predictivo de Precios Agrícolas - Puno",
-    version="3.0.0"
-)
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "data" / "agripredicts_puno.db"
 
-MODEL_PATH = "best_model.joblib"
-DATASET_PATH = "dataset_puno.csv"
+app = FastAPI(title="AgriPredicts Puno", version="2.1.0")
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
-# Cargar el modelo de Machine Learning y dataset histórico
-model = joblib.load(MODEL_PATH) if os.path.exists(MODEL_PATH) else None
-df_historico = pd.read_csv(DATASET_PATH) if os.path.exists(DATASET_PATH) else None
+ARTIFACT = joblib.load(BASE_DIR / "models" / "agripredicts_rf_pooled.joblib")
+MODEL, FEATURE_COLS = ARTIFACT["model"], ARTIFACT["feature_columns"]
+PROVINCIAS = {p["provincia"]: p for p in ARTIFACT["provincias"]}
+METRICS = json.load(open(BASE_DIR / "models" / "metrics.json", "r", encoding="utf-8"))
 
-class AgricultureDataInput(BaseModel):
-    producto: str = Field(default="Papa Nativa Canchan")
-    oferta_toneladas: float = Field(..., ge=0)
-    precipitacion_mm: float = Field(..., ge=0)
-    temp_min_c: float = Field(..., ge=-30, le=40)
-    variacion_flete_soles: float = Field(..., ge=0)
-    precio_rezagado_soles: float = Field(..., ge=0)
 
-@app.get("/api/asistencia_puno")
-def get_puno_realtime_data():
-    """Obtiene datos climáticos reales de Puno y promedios de mercado históricos"""
-    # 1. Obtener datos del clima en Puno (Open-Meteo API)
-    temp_min = -2.0
-    precipitacion = 15.0
-    try:
-        url_clima = "https://api.open-meteo.com/v1/forecast?latitude=-15.84&longitude=-70.02&daily=temperature_2m_min,precipitation_sum&timezone=America%2FLima"
-        response = requests.get(url_clima, timeout=4)
-        if response.status_code == 200:
-            data = response.json()
-            temp_min = float(np.mean(data['daily']['temperature_2m_min'][:7]))
-            precipitacion = float(np.sum(data['daily']['precipitation_sum'][:7]))
-    except Exception:
-        pass
+def get_db_connection():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
-    # 2. Promedios estimados de mercado a partir del dataset local de Puno
-    oferta_est = 28.5
-    flete_est = 1.2
-    precio_rez_est = 3.20
 
-    if df_historico is not None:
-        oferta_est = float(df_historico['oferta_toneladas'].mean())
-        flete_est = float(df_historico['variacion_flete_soles'].mean())
-        precio_rez_est = float(df_historico['precio_rezagado_soles'].iloc[-1])
+class PrediccionRequest(BaseModel):
+    cultivo: str
+    provincia: str
+    mes: int
+    anio: int = 2026
+    tmin_mes: float | None = None
+    lluvia_lag6_mm: float | None = None
 
-    return {
-        "temp_min_c": round(temp_min, 1),
-        "precipitacion_mm": round(precipitacion, 1),
-        "oferta_toneladas": round(oferta_est, 1),
-        "variacion_flete_soles": round(flete_est, 1),
-        "precio_rezagado_soles": round(precio_rez_est, 2)
-    }
 
 @app.get("/", response_class=HTMLResponse)
-def serve_web_interface():
-    """Servir la interfaz gráfica interactiva"""
-    html_content = """
-    <!DOCTYPE html>
-    <html lang="es">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Predicción de Precios Agrícolas - Altiplano Peruano</title>
-        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-        <style>
-            body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; color: #333; }
-            .container { max-width: 1000px; margin: auto; background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
-            h1 { text-align: center; color: #2c3e50; margin-bottom: 5px; }
-            p.subtitle { text-align: center; color: #7f8c8d; margin-bottom: 20px; }
-            
-            .assistant-box { background: #e8f8f5; border: 1px solid #a3e4d7; border-radius: 8px; padding: 15px; margin-bottom: 25px; display: flex; justify-content: space-between; align-items: center; }
-            .assistant-btn { background-color: #16a085; color: white; border: none; padding: 10px 18px; border-radius: 6px; font-weight: bold; cursor: pointer; transition: 0.3s; }
-            .assistant-btn:hover { background-color: #117a65; }
+async def home():
+    return FileResponse(BASE_DIR / "templates" / "index.html")
 
-            .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-            .form-group { margin-bottom: 15px; }
-            label { display: block; font-weight: bold; margin-bottom: 5px; color: #34495e; }
-            input, select { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; }
-            button.submit-btn { width: 100%; padding: 12px; background-color: #27ae60; color: white; border: none; border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.3s; margin-top: 10px; }
-            button.submit-btn:hover { background-color: #219150; }
-            
-            .result-card { background: #ebf5fb; border-left: 5px solid #3498db; padding: 20px; border-radius: 6px; margin-top: 25px; display: none; }
-            .justification { background: #fef9e7; border-left: 5px solid #f1c40f; padding: 15px; margin-top: 15px; border-radius: 6px; font-size: 14px; }
-            .chart-container { margin-top: 30px; position: relative; height: 300px; }
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <h1>🌾 Monitor Predictivo de Precios Agrícolas</h1>
-            <p class="subtitle">Mercados Locales de Puno (Altiplano Peruano) - Basado en Aprendizaje Automático</p>
-            
-            <div class="assistant-box">
-                <div>
-                    <strong>🤖 Asistente de Datos Reales (Puno)</strong><br>
-                    <small>¿No conoces las variables exactas? Carga automáticamente las previsiones climáticas de Puno y promedios de mercado.</small>
-                </div>
-                <button type="button" class="assistant-btn" onclick="autoFillRealData()">Auto-completar Datos Reales</button>
-            </div>
 
-            <form id="predictionForm">
-                <div class="grid">
-                    <div class="form-group">
-                        <label>Cultivo Representativo:</label>
-                        <select id="producto">
-                            <option value="Papa Nativa Canchan">Papa Nativa Canchan</option>
-                            <option value="Papa Nativa Imilla">Papa Nativa Imilla</option>
-                            <option value="Quinua Blanca">Quinua Blanca</option>
-                            <option value="Cebada">Cebada</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label>Oferta Semanal Estimada (Toneladas):</label>
-                        <input type="number" id="oferta_toneladas" step="0.1" value="25.0" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Precipitaciones Acumuladas (mm):</label>
-                        <input type="number" id="precipitacion_mm" step="0.1" value="45.0" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Temperatura Mínima Extrema (°C):</label>
-                        <input type="number" id="temp_min_c" step="0.1" value="-2.0" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Variación de Flete/Combustible (S/.):</label>
-                        <input type="number" id="variacion_flete_soles" step="0.1" value="1.5" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Precio de la Semana Previa (S/./kg):</label>
-                        <input type="number" id="precio_rezagado_soles" step="0.1" value="3.10" required>
-                    </div>
-                </div>
-                <button type="submit" class="submit-btn">Calcular Predicción e Informe Proyectado</button>
-            </form>
+@app.get("/api/metadata")
+async def get_metadata():
+    with get_db_connection() as conn:
+        cultivos = [r["nombre"] for r in conn.execute("SELECT nombre FROM cultivos ORDER BY nombre").fetchall()]
+        provincias = [dict(r) for r in conn.execute("""
+            SELECT nombre AS provincia, capital, lat, lon, altitud_msnm,
+                   tiempo_hub_min, densidad_pob, bio6_tmin, bio12_pp
+            FROM provincias
+        """).fetchall()]
+    return {"cultivos": cultivos, "provincias": provincias, "metrics": METRICS}
 
-            <div id="resultCard" class="result-card">
-                <h2>Precio Estimado Proyectado: <span id="priceResult" style="color: #27ae60;"></span></h2>
-                <div class="justification" id="justificationText"></div>
-                <div class="chart-container">
-                    <canvas id="historyChart"></canvas>
-                </div>
-            </div>
-        </div>
 
-        <script>
-            let myChart = null;
-
-            async function autoFillRealData() {
-                try {
-                    const response = await fetch('/api/asistencia_puno');
-                    if(response.ok) {
-                        const data = await response.json();
-                        document.getElementById('temp_min_c').value = data.temp_min_c;
-                        document.getElementById('precipitacion_mm').value = data.precipitacion_mm;
-                        document.getElementById('oferta_toneladas').value = data.oferta_toneladas;
-                        document.getElementById('variacion_flete_soles').value = data.variacion_flete_soles;
-                        document.getElementById('precio_rezagado_soles').value = data.precio_rezagado_soles;
-                        alert("¡Campos actualizados con el pronóstico climático y tendencias de Puno!");
-                    }
-                } catch (err) {
-                    alert("No se pudo conectar con el servicio meteorológico.");
-                }
-            }
-
-            document.getElementById('predictionForm').addEventListener('submit', async function(e) {
-                e.preventDefault();
-                
-                const payload = {
-                    producto: document.getElementById('producto').value,
-                    oferta_toneladas: parseFloat(document.getElementById('oferta_toneladas').value),
-                    precipitacion_mm: parseFloat(document.getElementById('precipitacion_mm').value),
-                    temp_min_c: parseFloat(document.getElementById('temp_min_c').value),
-                    variacion_flete_soles: parseFloat(document.getElementById('variacion_flete_soles').value),
-                    precio_rezagado_soles: parseFloat(document.getElementById('precio_rezagado_soles').value)
-                };
-
-                const response = await fetch('/predict_with_analysis', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-
-                if (!response.ok) {
-                    alert("Error procesando la proyección.");
-                    return;
-                }
-
-                const data = await response.json();
-                
-                document.getElementById('resultCard').style.display = 'block';
-                document.getElementById('priceResult').innerText = 'S/. ' + data.precio_predicho_soles_kg + ' / kg';
-                document.getElementById('justificationText').innerHTML = '<strong>Análisis del Modelo para el Próximo Período:</strong><br>' + data.justificacion;
-
-                // Renderizar gráfico de proyección a 4 semanas
-                const ctx = document.getElementById('historyChart').getContext('2d');
-                if (myChart) myChart.destroy();
-                
-                const p1 = data.precio_predicho_soles_kg;
-                const p2 = (p1 * 1.01).toFixed(2);
-                const p3 = (p1 * 0.99).toFixed(2);
-                const p4 = (p1 * 1.02).toFixed(2);
-
-                myChart = new Chart(ctx, {
-                    type: 'line',
-                    data: {
-                        labels: ['Semana 1', 'Semana 2', 'Semana 3', 'Cierre del Mes'],
-                        datasets: [{
-                            label: 'Proyección del Precio del Mes (S/./kg)',
-                            data: [p1, p2, p3, p4],
-                            borderColor: '#3498db',
-                            backgroundColor: 'rgba(52, 152, 219, 0.15)',
-                            fill: true,
-                            tension: 0.3
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        scales: { y: { beginAtZero: false } }
-                    }
-                });
-            });
-        </script>
-    </body>
-    </html>
+@app.get("/api/historico")
+async def get_historico(cultivo: str, provincia: str = "Puno"):
+    query = """
+        SELECT mes_nombre, anio, precio_puno_nominal, precio_local_nominal,
+               precio_local_real, tmin_mes, lluvia_lag6_mm
+        FROM panel_espaciotemporal
+        WHERE cultivo = ? AND provincia = ?
+        ORDER BY anio ASC, mes ASC
     """
-    return HTMLResponse(content=html_content)
+    with get_db_connection() as conn:
+        rows = conn.execute(query, (cultivo, provincia)).fetchall()
 
-@app.post("/predict_with_analysis")
-def predict_with_analysis(data: AgricultureDataInput):
-    if model is None:
-        raise HTTPException(status_code=500, detail="Modelo no disponible.")
-
-    features_df = pd.DataFrame([{
-        'oferta_toneladas': data.oferta_toneladas,
-        'precipitacion_mm': data.precipitacion_mm,
-        'temp_min_c': data.temp_min_c,
-        'variacion_flete_soles': data.variacion_flete_soles,
-        'precio_rezagado_soles': data.precio_rezagado_soles
-    }])
-
-    pred = float(model.predict(features_df)[0])
-    pred = max(0.5, round(pred, 2))
-
-    reasons = []
-    if data.temp_min_c < 0:
-        reasons.append(f"Las temperaturas bajo cero ({data.temp_min_c} °C) indican riesgo de heladas en el Altiplano, reduciendo la oferta en el mercado.")
-    if data.variacion_flete_soles > 1.0:
-        reasons.append(f"El incremento en la tarifa del transporte de flete (+S/. {data.variacion_flete_soles}) traslada mayores costos logísticos al precio final en Puno.")
-    if data.oferta_toneladas < 20.0:
-        reasons.append(f"La baja oferta semanal estimada ({data.oferta_toneladas} Tn) ejerce presión al alza sobre los precios locales.")
-    elif data.oferta_toneladas > 40.0:
-        reasons.append(f"La alta disponibilidad del producto ({data.oferta_toneladas} Tn) contribuye a estabilizar o reducir el precio de mercado.")
-    
-    if not reasons:
-        reasons.append("Las condiciones climáticas y de transporte se mantienen estables dentro de los rangos promedios regionales.")
-
-    justificacion_texto = "<br>• ".join([""] + reasons)
+    if not rows:
+        raise HTTPException(status_code=404, detail="Cultivo o provincia no encontrados en SQLite")
 
     return {
-        "producto": data.producto,
-        "precio_predicho_soles_kg": pred,
-        "justificacion": f"El valor predicho de <strong>S/. {pred} / kg</strong> para {data.producto} se justifica por los siguientes factores analizados:" + justificacion_texto
+        "meses_etiqueta": [f"{r['mes_nombre']}-{str(r['anio'])[2:]}" for r in rows],
+        "precio_puno_nominal": [r["precio_puno_nominal"] for r in rows],
+        "precio_local_nominal": [r["precio_local_nominal"] for r in rows],
+        "precio_local_real": [r["precio_local_real"] for r in rows],
+        "tmin_mes": [r["tmin_mes"] for r in rows],
+        "lluvia_lag6_mm": [r["lluvia_lag6_mm"] for r in rows],
     }
+
+
+@app.get("/api/mapa")
+async def get_mapa(cultivo: str, anio: int = 2026, mes: int = 11):
+    query = """
+        SELECT provincia, capital, lat, lon, altitud_msnm, tiempo_hub_min,
+               precio_local_nominal, precio_puno_nominal
+        FROM panel_espaciotemporal
+        WHERE cultivo = ? AND anio = ? AND mes = ?
+    """
+    with get_db_connection() as conn:
+        rows = conn.execute(query, (cultivo, anio, mes)).fetchall()
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="Sin registros espaciales para ese periodo")
+
+    precio_ref = float(rows[0]["precio_puno_nominal"])
+    return {
+        "provincias": [
+            {
+                "provincia": r["provincia"],
+                "capital": r["capital"],
+                "lat": float(r["lat"]),
+                "lon": float(r["lon"]),
+                "altitud_msnm": int(r["altitud_msnm"]),
+                "tiempo_hub_min": int(r["tiempo_hub_min"]),
+                "precio_local_nominal": float(r["precio_local_nominal"]),
+                "precio_puno_nominal": precio_ref,
+                "brecha_vs_hub": round(precio_ref - float(r["precio_local_nominal"]), 2),
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/predecir")
+async def predecir(req: PrediccionRequest):
+    if req.provincia not in PROVINCIAS:
+        raise HTTPException(status_code=400, detail="Provincia no soportada")
+
+    prov = PROVINCIAS[req.provincia]
+    query_lags = """
+        SELECT precio_local_nominal, tmin_mes, lluvia_lag6_mm
+        FROM panel_espaciotemporal
+        WHERE cultivo = ? AND provincia = ?
+        ORDER BY anio DESC, mes DESC
+        LIMIT 3
+    """
+    with get_db_connection() as conn:
+        ultimos = conn.execute(query_lags, (req.cultivo, req.provincia)).fetchall()
+
+    if len(ultimos) < 3:
+        raise HTTPException(status_code=404, detail="Historial insuficiente para rezagos autorregresivos")
+
+    cpi_act, cpi_base = 124.2, ARTIFACT["cpi_base"]
+    l1_n = float(ultimos[0]["precio_local_nominal"])
+    l2_n = float(ultimos[1]["precio_local_nominal"])
+    l3_n = float(ultimos[2]["precio_local_nominal"])
+    l1_r, l2_r, l3_r = l1_n * (cpi_base / cpi_act), l2_n * (cpi_base / cpi_act), l3_n * (cpi_base / cpi_act)
+
+    row = {c: 0.0 for c in FEATURE_COLS}
+    row.update({
+        "mes": float(req.mes),
+        "anio": float(req.anio),
+        "ipc": float(cpi_act),
+        "tiempo_hub_min": float(prov["tiempo_hub_min"]),
+        "altitud_msnm": float(prov["altitud_msnm"]),
+        "densidad_pob": float(prov["densidad_pob"]),
+        "bio6_tmin": float(prov["bio6_tmin"]),
+        "bio12_pp": float(prov["bio12_pp"]),
+        "tmin_mes": float(req.tmin_mes if req.tmin_mes is not None else ultimos[0]["tmin_mes"]),
+        "lluvia_lag6_mm": float(req.lluvia_lag6_mm if req.lluvia_lag6_mm is not None else ultimos[0]["lluvia_lag6_mm"]),
+        "lag1_real": l1_r,
+        "lag2_real": l2_r,
+        "lag3_real": l3_r,
+        f"cultivo_{req.cultivo}": 1.0,
+    })
+
+    X_in = pd.DataFrame([row])[FEATURE_COLS]
+    preds = np.array([t.predict(X_in.values)[0] for t in MODEL.estimators_])
+    pred_real, f_nom = float(np.mean(preds)), cpi_act / cpi_base
+    pred_nom = round(pred_real * f_nom, 2)
+    ic_inf = round(float(np.percentile(preds, 10)) * f_nom, 2)
+    ic_sup = round(float(np.percentile(preds, 90)) * f_nom, 2)
+
+    # Registrar consulta en la tabla historial_predicciones de SQLite
+    with get_db_connection() as conn:
+        conn.execute("""
+            INSERT INTO historial_predicciones (
+                cultivo, provincia, anio_objetivo, mes_objetivo,
+                precio_predicho_nominal, ic_inferior, ic_superior
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (req.cultivo, req.provincia, req.anio, req.mes, pred_nom, ic_inf, ic_sup))
+        conn.commit()
+
+    meses_n = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"]
+    tray, a1, a2, a3, mc, yc = [], l1_r, l2_r, l3_r, req.mes, req.anio
+    for _ in range(6):
+        Xs = X_in.copy()
+        Xs["mes"], Xs["anio"], Xs["lag1_real"], Xs["lag2_real"], Xs["lag3_real"] = float(mc), float(yc), a1, a2, a3
+        pr = float(MODEL.predict(Xs)[0])
+        tray.append({"etiqueta": f"{meses_n[mc - 1]} {yc}", "precio_nominal": round(pr * f_nom, 2)})
+        a3, a2, a1 = a2, a1, pr
+        mc = 1 if mc == 12 else mc + 1
+        yc = yc + 1 if mc == 1 else yc
+
+    return {
+        "cultivo": req.cultivo,
+        "provincia": req.provincia,
+        "precio_predicho_nominal": pred_nom,
+        "precio_predicho_real": round(pred_real, 3),
+        "ic_90_nominal": [ic_inf, ic_sup],
+        "variacion_vs_lag1_pct": round(((pred_nom - l1_n) / l1_n) * 100, 2),
+        "lags_usados_nominal": [round(l1_n, 2), round(l2_n, 2), round(l3_n, 2)],
+        "proyeccion_3m": tray,
+    }
+
+
+@app.get("/api/historial-predicciones")
+async def get_historial_predicciones(limit: int = 20):
+    with get_db_connection() as conn:
+        rows = conn.execute("""
+            SELECT id, fecha_consulta, cultivo, provincia, anio_objetivo,
+                   mes_objetivo, precio_predicho_nominal, ic_inferior, ic_superior
+            FROM historial_predicciones
+            ORDER BY id DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+    return {"registros": [dict(r) for r in rows]}
