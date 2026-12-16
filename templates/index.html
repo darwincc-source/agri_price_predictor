@@ -12,7 +12,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 <body>
-  <!-- Barra Superior Estilo Portal Financiero -->
+
   <header class="site-header">
     <div class="header-top">
       <div class="search-pill">
@@ -61,23 +61,19 @@
   </header>
 
   <main class="page-wrapper">
-    <!-- Breadcrumb -->
     <div class="breadcrumb">
       <span>AgriPredicts Puno</span> &rsaquo;
       <span>Cotizaciones SISAP-MIDAGRI</span> &rsaquo;
       <strong id="crumb-pair">PAPA CANCHAN / PEN</strong>
     </div>
 
-    <!-- Título Principal Grande -->
     <h1 class="hero-title" id="hero-title">
       Predicción de precio de Papa canchan en Puno 2026–2027 (PAPA/PEN)
       <span class="info-icon" title="Modelo Random Forest Autorregresivo Conjunto entrenado con datos SISAP-MIDAGRI 2021-2026">i</span>
     </h1>
 
-    <!-- Contenedor Elevado de Tarjetas Mensuales + Barra Precio Actual -->
     <section class="forecast-container">
       <div class="cards-row" id="forecast-cards">
-        <!-- Se llena dinámicamente con los 6 meses proyectados -->
       </div>
 
       <div class="carousel-dots">
@@ -104,7 +100,6 @@
       </div>
     </section>
 
-    <!-- Pestañas de Navegación de Sección -->
     <div class="tabs-bar">
       <button class="tab-btn active" data-tab="tab-grafico">Precio y Pronóstico</button>
       <button class="tab-btn" data-tab="tab-mapa">Mapa Provincial Puno</button>
@@ -112,7 +107,6 @@
       <button class="tab-btn" data-tab="tab-validacion">Validación Científica</button>
     </div>
 
-    <!-- Vista 1: Gráfico Principal Histórico (Azul) + Pronosticado (Morado) -->
     <section id="tab-grafico" class="tab-panel active">
       <div class="chart-card">
         <div class="chart-top">
@@ -129,7 +123,6 @@
       </div>
     </section>
 
-    <!-- Vista 2: Mapa Interactivo de las 13 Provincias -->
     <section id="tab-mapa" class="tab-panel">
       <div class="chart-card">
         <div class="chart-top">
@@ -140,7 +133,6 @@
       </div>
     </section>
 
-    <!-- Vista 3: Brechas Regionales (Fig. 7 Paper) -->
     <section id="tab-brechas" class="tab-panel">
       <div class="chart-card">
         <div class="chart-top">
@@ -152,7 +144,6 @@
       </div>
     </section>
 
-    <!-- Vista 4: Validación del Artículo Base (Pooled vs Aislado + Importancia) -->
     <section id="tab-validacion" class="tab-panel">
       <div class="grid-2">
         <div class="chart-card">
